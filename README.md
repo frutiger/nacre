@@ -81,10 +81,13 @@ From a repository you pick **new project** or an existing one; from a project
 you pick an action. Only actions valid in the project's current state are
 shown:
 
-- **new project** — clone `<repo>` at a detached HEAD (nacre never creates a
-  project branch), seed the agent type's host policy, start the session, and
-  watch. The type (`claude`, the only one today) is fixed for the project's
-  life.
+- **new project** — pick a branch, then a revision on it (its first-parent
+  history, newest first), to start from; then clone `<repo>` at that revision
+  on a detached HEAD (nacre never creates a project branch), seed the agent
+  type's host policy, start the session, and watch. A repository with one
+  branch skips the branch list, and one with none (just created) skips both.
+  Backing out of the revisions returns to the branches. The type (`claude`,
+  the only one today) is fixed for the project's life.
 - **watch** *(running)* — decide each host queued in `.pending/`: **a**llow,
   **d**eny, **w**ildcard (allow `*.parent`), or **s**kip; a `u` prefix (`ua`,
   `ud`, `uw`) writes the decision to the user-wide file instead. Ctrl-C
@@ -96,8 +99,8 @@ shown:
 - **stop** *(running)* — stop the session and its proxy.
 - **erase** *(stopped)* — delete the checkout and its metadata. Confirms first
   if that would lose uncommitted changes or commits held nowhere else.
-- **sync** — land the project's committed work into its repository, then stop
-  the session (if running) and erase the project. See below.
+- **sync** — push the project's committed work to a branch of its repository,
+  then stop the session (if running) and erase the project. See below.
 - **edit hosts** — edit `.hosts` in `$EDITOR`; the draft is validated before it
   replaces the policy, so an invalid file never lands.
 - **show hosts** / **show log** — print the project's policy followed by the
@@ -107,12 +110,23 @@ shown:
 ## Sync
 
 An agent can't push from inside the sandbox, so integration happens from the
-outside: the canonical repo fetches the checkout's `HEAD` and fast-forwards its
-own `HEAD` (whatever the default branch is — never named or assumed). If the
-repository has diverged from the checkout it shows a graph of the two heads
-and offers a forced update that drops the repository-only commits; it refuses
-a dirty tree — a refusal returns to the menu with the session untouched. On
-success it stops the session and erases the project.
+outside: nacre pushes the checkout's `HEAD` to a branch of the canonical repo.
+Nothing is forced. The choice is either
+
+- **fast-forward `<branch>`** — offered for each branch whose tip is on the
+  checkout's first-parent history (so, a project started from a branch's tip
+  whose branch has not moved since), default branch first; nothing is recorded
+  at project creation, it is worked out from ancestry when you sync; or
+- **new branch...** — asks for a name (the project's name if left blank) that
+  must be valid and not already exist. If nothing can be fast-forwarded, this
+  is the only choice.
+
+A repository with no branches yet offers its (unborn) default branch, so the
+first sync gives its `HEAD` something to point at. It refuses a dirty tree, and
+a refusal — or a failed push, such as a branch that moved in the meantime —
+returns to the menu with nothing erased. On success it stops the session and
+erases the project. A project with nothing the repository lacks just offers to
+erase.
 
 ## Layout
 
@@ -148,7 +162,7 @@ Each session runs inside bubblewrap:
 
 - the filesystem is read-only except the project checkout and the agent's own
   state (`~/.claude`, `~/.claude.json`); integrating a project's work therefore
-  means fetching from the checkout, not pushing from within it (what `sync`
+  means pushing from outside the sandbox, not from within it (what `sync`
   does).
 - there is no network namespace; the only route out is a loopback bridge to a
   per-session proxy running outside the sandbox.
