@@ -86,7 +86,9 @@ shown:
   on a detached HEAD (nacre never creates a project branch), seed the agent
   type's host policy, start the session, and watch. A repository with one
   branch skips the branch list, and one with none (just created) skips both.
-  Backing out of the revisions returns to the branches. The type (`claude`,
+  Backing out of the revisions returns to the branches. A repository with no
+  projects skips the list and opens these pickers directly; backing out then
+  returns to the repository list. The type (`claude`,
   the only one today) is fixed for the project's life.
 - **watch** *(running)* — decide each host queued in `.pending/`: **a**llow,
   **d**eny, **w**ildcard (allow `*.parent`), or **s**kip; a `u` prefix (`ua`,

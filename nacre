@@ -1111,6 +1111,13 @@ def repo_menu(repo: str) -> None:
         die(f"no such repo: {repo}")
     while True:
         projs = projects_of(repo)
+        if not projs:
+            # nothing in flight: the menu would offer only "new project",
+            # so go straight to its pickers. Backing out leaves the repo.
+            new_project(repo)
+            if not projects_of(repo):
+                return
+            continue
         labels = ["new project", *(project_label(p) for p in projs)]
         i = choose(f"{repo}:", labels)
         if i is None:
