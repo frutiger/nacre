@@ -565,62 +565,98 @@ def wildcard_of(host: str) -> str:
     return "*." + ".".join(parts[1:]) if len(parts) > 2 else f"*.{host}"
 
 
-# a proxy decision line in the shared log: timestamp, then the verdict.
-# Anchored to the line start so agent output merely mentioning these words
-# is not mistaken for one.
-DECISION_RE = re.compile(r"^\S+ proxy: (?:allow|deny) ")
+# a proxy decision line in the shared log: timestamp, verdict, then the
+# host:port it concerns. Anchored to the line start so agent output merely
+# mentioning these words is not mistaken for one.
+DECISION_RE = re.compile(
+    r"^(\S+) proxy: (allow|deny|park|unreachable) ([^\s:]+:\d+)"
+)
+VERDICT_COLOR = {"allow": "32", "deny": "31", "park": "33",
+                 "unreachable": "33"}
 
 
-class DecisionView:
-    """Tails the shared log and shows the proxy's allow/deny lines,
-    starting from the log's current end (live decisions, not history).
-    Repeats of the last decision collapse into a "(xN)" count rewritten
-    in place: the cursor stays parked at the end of the newest decision
-    line, so close() must run before any other output."""
+@dataclass
+class Row:
+    when: str      # timestamp of the last attempt
+    verdict: str   # outcome of the last attempt
+    hits: int      # decisions so far (a park is not one until it resolves)
+
+
+class DecisionTable:
+    """Aggregates the proxy's decisions from the shared log into one row per
+    host:port, ordered by last access attempt (newest first). Starts at the
+    current session's beginning, so entering watch shows what has already
+    happened."""
 
     def __init__(self, log: Path) -> None:
         self.log = log
+        self.pos = 0
+        self.rows: dict[str, Row] = {}
         try:
-            self.pos = log.stat().st_size
+            lines = log.read_bytes().decode(errors="replace").split("\n")
         except OSError:
-            self.pos = 0
-        self.line = ""   # the open decision line (cursor still on it)
-        self.key = ""    # that line minus its timestamp
-        self.count = 0
+            return
+        self.pos = log.stat().st_size
+        # only complete lines count; a partial tail is read on the next poll
+        if lines and lines[-1]:
+            self.pos -= len(lines[-1].encode())
+        start = 0
+        for i, line in enumerate(lines):
+            if " proxy: listening on " in line:
+                start = i
+        for line in lines[start:-1]:
+            self.add(line)
 
-    def poll(self) -> None:
-        """Show the decision lines appended to the log since last time."""
+    def add(self, line: str) -> bool:
+        m = DECISION_RE.match(line)
+        if not m:
+            return False
+        when, verdict, key = m.groups()
+        row = self.rows.pop(key, None) or Row(when, verdict, 0)
+        row.when, row.verdict = when, verdict
+        if verdict != "park":
+            row.hits += 1
+        # reinserting keeps the dict in last-access order
+        self.rows[key] = row
+        return True
+
+    def poll(self) -> list[str]:
+        """Fold in the decision lines appended to the log since last time;
+        returns them (empty when nothing changed)."""
         try:
             with open(self.log, "rb") as f:
                 f.seek(self.pos)
                 data = f.read()
         except OSError:
-            return
+            return []
         end = data.rfind(b"\n")
         if end < 0:
-            return
+            return []
         self.pos += end + 1
+        seen = []
         for raw in data[:end].split(b"\n"):
             line = raw.decode(errors="replace")
-            if not DECISION_RE.match(line):
-                continue
-            key = line.split(" ", 1)[1]
-            if key == self.key:
-                self.count += 1
-                # rewrite in place, keeping the first occurrence's
-                # timestamp; the line only ever grows, so a bare \r
-                # leaves no remnant to erase
-                print(f"\r{self.line} (x{self.count})", end="", flush=True)
-            else:
-                self.close()
-                self.line, self.key, self.count = line, key, 1
-                print(line, end="", flush=True)
+            if self.add(line):
+                seen.append(line)
+        return seen
 
-    def close(self) -> None:
-        """Finish the open line so other output starts on a fresh one."""
-        if self.key:
-            print(flush=True)
-            self.key = ""
+    def render(self, width: int, height: int) -> list[str]:
+        """The table as at most `height` lines of at most `width` columns
+        (so none wraps and the line count is exact)."""
+        head = f"{'LAST':<8}  {'VERDICT':<11}  {'HITS':>5}  HOST:PORT"
+        rows = list(reversed(self.rows.items()))
+        out = [head[:width]]
+        room = max(height - 1, 0)
+        shown = rows if len(rows) <= room else rows[:max(room - 1, 0)]
+        for key, r in shown:
+            color = VERDICT_COLOR[r.verdict]
+            line = (f"{r.when[11:19]:<8}  \x1b[{color}m{r.verdict:<11}\x1b[0m"
+                    f"  {r.hits:>5}  {key}")
+            # escapes take no columns: 8 + 2 + 11 + 2 + 5 + 2 fixed ahead
+            out.append(line[:len(line) - len(key)] + key[:max(width - 30, 0)])
+        if len(shown) < len(rows) and room:
+            out.append(f"… {len(rows) - len(shown)} more"[:width])
+        return out[:height]
 
 
 def cmd_watch(p: Project) -> None:
@@ -628,18 +664,61 @@ def cmd_watch(p: Project) -> None:
     p.policy().validate("watch")
     Policy(USER_HOSTS).validate("watch", USER_HOSTS_HINT)
     p.pending.mkdir(exist_ok=True)
-    view = DecisionView(p.log)
-    print(f"watching {p.name} (ctrl-c returns to the menu; the session keeps "
-          f"running)")
+    table = DecisionTable(p.log)
+    # a tty gets a repainted table on the alternate screen; anything else
+    # (a pipe, a log capture) gets the decision lines as they happen
+    tty = sys.stdout.isatty()
+    status = ""
+    size = (0, 0)
+    dirty = True
+    on_screen = False
+
+    def enter() -> None:
+        nonlocal on_screen
+        if tty and not on_screen:
+            on_screen = True
+            print("\x1b[?1049h\x1b[?25l", end="", flush=True)
+
+    def leave() -> None:
+        nonlocal on_screen
+        if on_screen:
+            on_screen = False
+            print("\x1b[?25h\x1b[?1049l", end="", flush=True)
+
+    def paint() -> None:
+        nonlocal dirty
+        dirty = False
+        cols, lines = shutil.get_terminal_size()
+        head = [f"watching {p.name} (ctrl-c returns to the menu; the "
+                f"session keeps running)"[:cols], status[:cols]]
+        # the bottom three rows are kept for a pending-host prompt
+        body = table.render(cols, max(lines - len(head) - 3, 1))
+        print("\x1b[H" + "".join(f"{l}\x1b[K\n" for l in head + body)
+              + "\x1b[J", end="", flush=True)
+
+    if tty:
+        enter()
+    else:
+        print(f"watching {p.name} (ctrl-c returns to the menu; the session "
+              f"keeps running)")
     try:
         while True:
             # a session that dies (crash, expired credentials, an outside
             # stop) would otherwise leave watch polling forever in silence
             if not alive(p):
-                view.close()
+                leave()
                 session_exited(p)
                 return
-            view.poll()
+            seen = table.poll()
+            if seen:
+                dirty = True
+                if not tty:
+                    print("\n".join(seen), flush=True)
+            if tty and shutil.get_terminal_size() != size:
+                size = shutil.get_terminal_size()
+                dirty = True
+            if tty and dirty:
+                paint()
             for f in sorted(p.pending.iterdir()):
                 host = f.name
                 # already decided (via edit, the user-wide file, or a crash
@@ -652,10 +731,17 @@ def cmd_watch(p: Project) -> None:
                 except OSError:
                     resource = ""
                 info = f"  {resource}" if resource else ""
-                view.close()
+                if tty:
+                    paint()
+                    _cols, lines = shutil.get_terminal_size()
+                    print(f"\x1b[{max(lines - 1, 1)};1H\x1b[J\x1b[?25h",
+                          end="", flush=True)
                 ans = input(f"? {host}{info}\n"
                             f"  [a]llow [d]eny [w]ildcard [s]kip "
                             f"(u* = user-wide): ").strip()
+                if tty:
+                    print("\x1b[?25l", end="", flush=True)
+                dirty = True
                 # a leading u is a scope, not a verb: ua/ud/uw write the
                 # decision to the user-wide file, so every project gets it
                 # unless its own policy says otherwise
@@ -663,12 +749,13 @@ def cmd_watch(p: Project) -> None:
                 if user:
                     ans = ans[1:].strip()
                 tag = " (user-wide)" if user else ""
+                done = ""
                 if ans.startswith("a"):
                     set_policy(p, True, host, user=user)
-                    print(f"+ {host}{tag}")
+                    done = f"+ {host}{tag}"
                 elif ans.startswith("d"):
                     set_policy(p, False, host, user=user)
-                    print(f"- {host}{tag}")
+                    done = f"- {host}{tag}"
                 elif ans.startswith("w"):
                     w = wildcard_of(host)
                     if w == f"*.{host}":
@@ -676,13 +763,21 @@ def cmd_watch(p: Project) -> None:
                         set_policy(p, True, host, user=user)
                     set_policy(p, True, w, user=user)
                     f.unlink(missing_ok=True)
-                    print(f"+ {w}{tag}")
+                    done = f"+ {w}{tag}"
                 elif ans.startswith("s"):
                     # skip: 403 this time, parks again on the next attempt
                     f.unlink(missing_ok=True)
+                    done = f"skipped {host}"
+                if done:
+                    status = done
+                    if not tty:
+                        print(done)
             time.sleep(1)
     except (KeyboardInterrupt, EOFError):
+        leave()
         print(f"\ndetached from {p.name}")
+    finally:
+        leave()
 
 
 def edit_hosts(hosts: Path) -> None:
@@ -1362,14 +1457,14 @@ async def serve_client(
         # tunnel), kept to printable characters since it is client-controlled
         hint = "".join(c for c in resource if c.isprintable())[:200]
         (pending / host).write_text(hint + "\n")
-        proxy_log(f"park {host}")
+        proxy_log(f"park {host}:{port}")
         deadline = time.monotonic() + PARK_TIMEOUT_S
         while verdict == "unknown" and time.monotonic() < deadline:
             await asyncio.sleep(POLICY_POLL_S)
             verdict = policy.decide(host)
 
     if verdict != "allow":
-        proxy_log(f"deny {host}")
+        proxy_log(f"deny {host}:{port}")
         await refuse("403 Forbidden")
         return
     try:
@@ -1380,7 +1475,7 @@ async def serve_client(
             host, port, ssl=ssl.create_default_context() if use_tls else None,
         )
     except (OSError, ssl.SSLError) as e:
-        proxy_log(f"unreachable {host}: {e}")
+        proxy_log(f"unreachable {host}:{port}: {e}")
         await refuse("502 Bad Gateway")
         return
     proxy_log(f"allow {host}:{port}")

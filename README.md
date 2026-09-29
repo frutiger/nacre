@@ -90,7 +90,9 @@ shown:
   projects skips the list and opens these pickers directly; backing out then
   returns to the repository list. The type (`claude`,
   the only one today) is fixed for the project's life.
-- **watch** *(running)* — decide each host queued in `.pending/`: **a**llow,
+- **watch** *(running)* — show a live table of every host:port the proxy has
+  allowed or denied this session, newest attempt first, and decide each host
+  queued in `.pending/`: **a**llow,
   **d**eny, **w**ildcard (allow `*.parent`), or **s**kip; a `u` prefix (`ua`,
   `ud`, `uw`) writes the decision to the user-wide file instead. Ctrl-C
   returns to the menu; the session keeps running. If the session dies instead
