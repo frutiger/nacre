@@ -1060,7 +1060,6 @@ def cmd_new(p: Project, type_name: str, start: str = "") -> None:
         + "".join(f"+ {h}\n" for h in agent_type.seed)
     )
     start_session(p, resume=False)
-    cmd_watch(p)
 
 
 # ------------------------------------------------------- repository verbs
@@ -1285,7 +1284,8 @@ def pick_start(repo: str) -> str | None:
 
 def new_project(repo: str) -> None:
     """Choose a starting point, prompt for a name (and type, when there's a
-    choice), then create. Blank accepts the suggested default; ctrl-c
+    choice), then create and watch from the new project's menu, so leaving
+    watch lands there. Blank accepts the suggested default; ctrl-c
     cancels."""
     start = pick_start(repo)
     if start is None:
@@ -1312,10 +1312,14 @@ def new_project(repo: str) -> None:
             return
         type_name = types[j]
     cmd_new(p, type_name, start)
+    project_menu(p, watch=True)
 
 
-def project_menu(p: Project) -> None:
-    """One project: only the actions valid in its current state are shown."""
+def project_menu(p: Project, watch: bool = False) -> None:
+    """One project: only the actions valid in its current state are shown.
+    With watch, start out watching, as a just-started session does."""
+    if watch:
+        cmd_watch(p)
     while True:
         running = alive(p)
         actions: list[tuple[str, Callable[[], None]]] = []
