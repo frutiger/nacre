@@ -53,8 +53,9 @@ there.
 
 ### Menu entries
 
-- **repositories** — browse repositories (each tagged `running/total`) and their
-  projects; see below
+- **repositories** — browse repositories (each tagged `running/total`, most
+  recent HEAD commit first; ones with no commits yet last) and their projects;
+  see below
 - **create repository** — create a bare repo `<name>.git`, asking for its name
   and then its default branch (`main` if left blank)
 - **user hosts** — edit or show the user-wide host policy layered under every

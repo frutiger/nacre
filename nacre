@@ -1135,10 +1135,21 @@ def projects_of(repo: str) -> list[Project]:
     return out
 
 
+def head_time(repo: str) -> int:
+    """When a repo's HEAD commit was last made (its committer date, so an
+    amend or rebase counts), or 0 for a repo with no commits yet."""
+    out = git(Path.home() / f"{repo}.git", "log", "-1", "--format=%ct",
+              "HEAD").stdout.strip()
+    return int(out) if out else 0
+
+
 def list_repos() -> list[str]:
-    """Every repository (bare *.git under home), by name, sorted."""
-    return [g.name.removesuffix(".git")
-            for g in sorted(Path.home().glob("*.git")) if g.is_dir()]
+    """Every repository (bare *.git under home), by name, most recent HEAD
+    commit first. Ties (repos with no commits yet) stay alphabetical, last."""
+    names = [g.name.removesuffix(".git")
+             for g in sorted(Path.home().glob("*.git")) if g.is_dir()]
+    # sorted is stable, so the alphabetical order above breaks ties
+    return sorted(names, key=lambda r: -head_time(r))
 
 
 def repo_label(repo: str) -> str:
