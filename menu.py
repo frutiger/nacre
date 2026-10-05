@@ -1,8 +1,8 @@
 """Menu machinery: the numbered lists and prompts nacre is driven by.
 
 Three calls, agreeing on how a user backs out -- ctrl-c or ctrl-d, never a
-blank line, which always just asks again -- so nothing built on them can
-answer that question differently.
+blank line, which takes the default -- so nothing built on them can answer
+that question differently.
 
 This is the one file in git-shell-commands/ that is not a command. Every
 plain name in that directory is something a user can type at git-shell's
@@ -32,9 +32,15 @@ def confirm(text: str) -> bool:
     return ans is not None and ans.lower().startswith("y")
 
 
-def choose(header: str, items: list[str]) -> int | None:
+def choose(header: str, items: list[str],
+           default: int | None = None) -> int | None:
     """Print a numbered menu and return the chosen 0-based index, or None
     if the user backs out.
+
+    default is the index a blank line picks. The menu opens on its page and
+    the prompt shows its row number there ("[3]> "); on any other page the
+    prompt is a bare "> " and a blank line asks again, since the default is
+    not on screen.
 
     A list longer than PAGE is shown a page at a time, entered as "prev..."
     at 0 and "next..." just past the last row; the rows stay numbered
@@ -46,7 +52,7 @@ def choose(header: str, items: list[str]) -> int | None:
     """
     if not items:
         return None
-    offset = 0
+    offset = 0 if default is None else default - default % PAGE
     while True:
         window = items[offset:offset + PAGE]
         print(header)
@@ -62,8 +68,11 @@ def choose(header: str, items: list[str]) -> int | None:
             hi += 1
             nxt = hi
             print(f"{hi:>3}. next...")
+        mark = ""
+        if default is not None and offset <= default < offset + PAGE:
+            mark = str(default - offset + 1)
         while True:
-            ans = prompt("> ")
+            ans = prompt(f"[{mark}]> " if mark else "> ", mark)
             if ans is None:
                 return None
             if not ans:

@@ -3,7 +3,8 @@ set -euo pipefail
 
 # update these commands: fetch, then pick a revision reachable from the
 # remote HEAD to switch to (roll forward or back; "> " marks the current
-# one). Checkouts are detached so any revision is reachable next time.
+# one, and a blank line picks the newest). Checkouts are detached so any
+# revision is reachable next time.
 #
 # This is the one command that is not nacre, and the one menu not drawn by
 # it. If a revision whose nacre does not run ever lands here, nothing in
@@ -61,12 +62,21 @@ while :; do
 		next=$i
 		printf ' %3d. next...\n' "$i"
 	fi
+	# row 1, the newest, is the default: a blank line picks it on the first
+	# page, where it is on screen, and elsewhere just asks again
+	dflt=
+	[ "$offset" -eq 0 ] && dflt=1
 	while :; do
-		printf '> '
+		if [ -n "$dflt" ]; then
+			printf '[%s]> ' "$dflt"
+		else
+			printf '> '
+		fi
 		if ! read -r ans; then
 			echo
 			exit 0
 		fi
+		[ -z "$ans" ] && ans=$dflt
 		if [ -z "$ans" ]; then
 			continue
 		fi

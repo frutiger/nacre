@@ -753,9 +753,10 @@ def cmd_watch(p: Project) -> None:
                     _cols, lines = shutil.get_terminal_size()
                     print(f"\x1b[{max(lines - 1, 1)};1H\x1b[J\x1b[?25h",
                           end="", flush=True)
+                # blank skips: a stray Enter must never widen access
                 ans = input(f"? {host}{info}\n"
-                            f"  [a]llow [d]eny [w]ildcard [s]kip "
-                            f"(u* = user-wide): ").strip()
+                            f"  [a]llow [d]eny [w]ildcard [S]kip "
+                            f"(u* = user-wide): ").strip().lower() or "s"
                 if tty:
                     print("\x1b[?25l", end="", flush=True)
                 dirty = True
@@ -782,7 +783,8 @@ def cmd_watch(p: Project) -> None:
                     f.unlink(missing_ok=True)
                     done = f"+ {w}{tag}"
                 elif ans.startswith("s"):
-                    # skip: 403 this time, parks again on the next attempt
+                    # skip: decide nothing; the host's next request parks
+                    # and asks again
                     f.unlink(missing_ok=True)
                     done = f"skipped {host}"
                 if done:
@@ -815,8 +817,9 @@ def edit_hosts(hosts: Path) -> None:
                 break
             for e in errors:
                 print(e, file=sys.stderr)
-            ans = prompt("[e]dit again or [a]bandon? ")
-            if ans is None or not ans.startswith("e"):
+            # blank edits again: a stray Enter must not discard the draft
+            ans = prompt("[E]dit again or [a]bandon? ", "e")
+            if ans is None or not ans.lower().startswith("e"):
                 print("abandoned; policy unchanged")
                 return
         # validated draft installed as-is: comments and (checked) order
@@ -971,8 +974,11 @@ def cmd_sync(p: Project) -> None:
     branch: str | None
     new = True
     if targets:
+        # the first row: fast-forward the default branch when it can be,
+        # since sync_targets sorts it first
         i = choose(f"sync {p.name} to:",
-                   [*(f"fast-forward {b}" for b in targets), "new branch..."])
+                   [*(f"fast-forward {b}" for b in targets), "new branch..."],
+                   0)
         if i is None:
             return
         new = i == len(targets)
@@ -1015,7 +1021,8 @@ def cmd_login() -> None:
     if len(types) == 1:
         type_name = types[0]
     else:
-        i = choose("agent type:", types)
+        i = choose("agent type:", types,
+                   types.index("claude") if "claude" in types else None)
         if i is None:
             return
         type_name = types[i]
@@ -1181,11 +1188,20 @@ def project_label(p: Project) -> str:
     return f"{p.proj}  ({'running' if alive(p) else 'stopped'})"
 
 
+def log_time(p: Project) -> float:
+    """When a project's log (session and proxy output) last changed, or 0
+    if it has none."""
+    try:
+        return p.log.stat().st_mtime
+    except OSError:
+        return 0.0
+
+
 def user_hosts_menu() -> None:
     """The user-wide policy, layered under every project's own hosts."""
     while True:
         i = choose("user hosts (applied to every project; a project's own "
-                   "hosts take precedence):", ["edit", "show"])
+                   "hosts take precedence):", ["edit", "show"], 0)
         if i is None:
             return
         if i == 0:
@@ -1208,7 +1224,8 @@ def main_menu() -> None:
         ("update", cmd_update),
     ]
     while True:
-        i = choose("nacre:", [label for label, _ in actions])
+        # work: what you log in for
+        i = choose("nacre:", [label for label, _ in actions], 1)
         if i is None:
             return
         actions[i][1]()
@@ -1221,7 +1238,8 @@ def repo_picker() -> None:
         if not repos:
             print("no repositories yet (make one with: create)")
             return
-        i = choose("repositories:", [repo_label(r) for r in repos])
+        # newest HEAD commit first, so the default is the latest work
+        i = choose("repositories:", [repo_label(r) for r in repos], 0)
         if i is None:
             return
         repo_menu(repos[i])
@@ -1241,7 +1259,12 @@ def repo_menu(repo: str) -> None:
                 return
             continue
         labels = ["new project", *(project_label(p) for p in projs)]
-        i = choose(f"{repo}:", labels)
+        # the running project you most likely came back for, the one whose
+        # log moved last; with none running, a new one
+        running = [k for k, p in enumerate(projs, 1) if alive(p)]
+        default = max(running, key=lambda k: log_time(projs[k - 1]),
+                      default=0)
+        i = choose(f"{repo}:", labels, default)
         if i is None:
             return
         if i == 0:
@@ -1297,13 +1320,15 @@ def pick_start(repo: str) -> str | None:
                 tip = revisions_of(repo, b)[0][1]
                 tag = "  (default)" if b == default else ""
                 labels.append(f"{b}{tag}  ({tip})")
-            i = choose(f"{repo}: branch to start from:", labels)
+            # the default branch, which branches_of sorts first
+            i = choose(f"{repo}: branch to start from:", labels, 0)
             if i is None:
                 return None
             branch = branches[i]
         revs = revisions_of(repo, branch)
+        # the tip, which revisions_of lists first
         j = choose(f"{repo} {branch}: revision to start from:",
-                   [label for _, label in revs])
+                   [label for _, label in revs], 0)
         if j is not None:
             return revs[j][0]
         if len(branches) == 1:
@@ -1335,7 +1360,13 @@ def new_project(repo: str) -> None:
     if len(types) == 1:
         type_name = types[0]
     else:
-        j = choose("agent type:", types)
+        # the type this repo's newest project runs (its agent file is
+        # written once, at creation), else claude
+        newest = max(projects_of(repo), default=None,
+                     key=lambda q: q.agent.stat().st_mtime)
+        prefer = newest.agent.read_text().strip() if newest else "claude"
+        j = choose("agent type:", types,
+                   types.index(prefer) if prefer in types else None)
         if j is None:
             return
         type_name = types[j]
@@ -1363,8 +1394,9 @@ def project_menu(p: Project, watch: bool = False) -> None:
         actions.append(("edit hosts", lambda: edit_hosts(p.hosts)))
         actions.append(("show hosts", lambda: cmd_hosts(p)))
         actions.append(("show log", lambda: cmd_log(p)))
+        # watch or resume, whichever the state offers: both come first
         i = choose(f"{p.name}  ({'running' if running else 'stopped'}):",
-                   [label for label, _ in actions])
+                   [label for label, _ in actions], 0)
         if i is None:
             return
         actions[i][1]()

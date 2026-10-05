@@ -13,22 +13,27 @@ commands themselves.
 
 ```
 nacre:
-  1. repositories
-  2. create repository
-  3. user hosts
+  1. create
+  2. work
+  3. user hosts file
   4. login
   5. update
+[2]> 
 ```
 
-Pick from a numbered list; Ctrl-C (or Ctrl-D) steps back out, and a blank line
-just asks again. Backing out of the top menu lands at git-shell's own `git> `
-prompt, where `help` or `nacre` re-enters and `exit` ends the session.
+Pick from a numbered list; a blank line takes the default, and Ctrl-C (or
+Ctrl-D) steps back out. Every menu has a default, and the prompt shows it: a
+row number in brackets (`[2]> ` above), a bracketed value (`default branch
+[main]: `), or a capital letter (`[y/N]`, `[S]kip`). Backing out of the top
+menu lands at git-shell's own `git> ` prompt, where `help` or `nacre` re-enters
+and `exit` ends the session.
 
 Any list longer than ten rows pages itself, with `prev...` at 0 and `next...`
 just past the last row; rows stay numbered 1–10 on every page, so a number means
 the same row wherever you are. Nothing opts in, so the lists that grow on their
 own — repositories, and a repository's projects — never run off the top of the
-terminal.
+terminal. A list opens on the page holding its default; on any other page the
+prompt is a bare `> `, and a blank line just asks again.
 
 `nacre <repo>` opens straight at one repository, skipping the picker. With no
 terminal at all — which is not how this host is used, but is what a stray
@@ -53,20 +58,22 @@ there.
 
 ### Menu entries
 
-- **repositories** — browse repositories (each tagged `running/total`, most
-  recent HEAD commit first; ones with no commits yet last) and their projects;
-  see below
-- **create repository** — create a bare repo `<name>.git`, asking for its name
-  and then its default branch (`main` if left blank)
-- **user hosts** — edit or show the user-wide host policy layered under every
-  project's own (see Host policy)
+- **create** — create a bare repo `<name>.git`, asking for its name (which has
+  no default) and then its default branch (`main` if left blank)
+- **work** *(default)* — browse repositories (each tagged `running/total`, most
+  recent HEAD commit first, which is the default; ones with no commits yet
+  last) and their projects; see below
+- **user hosts file** — **edit** *(default)* or **show** the user-wide host
+  policy layered under every project's own (see Host policy)
 - **login** — renew an agent type's credentials by re-running its login flow
-  outside any sandbox. Running sessions pick the new credentials up; exited ones
-  need **resume**
+  outside any sandbox, asking for the type when there is more than one
+  (`claude` by default). Running sessions pick the new credentials up; exited
+  ones need **resume**
 - **update** — update these commands themselves: fetch their repo's remote, then
   pick a revision reachable from the remote HEAD to switch to (`>` marks the
-  current one), 10 per page. Checkouts are detached, so this rolls forward or
-  back freely; the new revision runs the next time you enter the menu
+  current one; the newest is the default), 10 per page. Checkouts are
+  detached, so this rolls forward or back freely; the new revision runs the
+  next time you enter the menu
 
 `update` is also a command of its own, and is the only thing that is not
 `nacre`. It is the way back from a revision whose `nacre` does not run: at that
@@ -76,26 +83,32 @@ importing `menu.py` as much as it rules out running `nacre`. That is why it
 keeps its own copy of the picker, and why the menu shells out to the script
 rather than duplicating it in the other direction.
 
-### Project actions (under **repositories**)
+### Project actions (under **work**)
 
-From a repository you pick **new project** or an existing one; from a project
-you pick an action. Only actions valid in the project's current state are
-shown:
+From a repository you pick **new project** or an existing one; the default is
+the running project whose log changed last, or **new project** when none is
+running. From a project you pick an action. Only actions valid in the
+project's current state are shown, and the first — **watch** when running,
+**resume** when stopped — is the default:
 
-- **new project** — pick a branch, then a revision on it (its first-parent
-  history, newest first), to start from; then clone `<repo>` at that revision
-  on a detached HEAD (nacre never creates a project branch), seed the agent
-  type's host policy, start the session, and watch. A repository with one
-  branch skips the branch list, and one with none (just created) skips both.
-  Backing out of the revisions returns to the branches. A repository with no
-  projects skips the list and opens these pickers directly; backing out then
-  returns to the repository list. The type (`claude`,
-  the only one today) is fixed for the project's life.
+- **new project** — pick a branch (the repository's default branch by
+  default), then a revision on it (its first-parent history, newest first; the
+  tip by default), to start from; then name the project (a fresh `projN` if
+  left blank), clone `<repo>` at that revision on a detached HEAD (nacre never
+  creates a project branch), seed the agent type's host policy, start the
+  session, and watch from the new project's menu. A repository with one branch
+  skips the branch list, and one with none (just created) skips both. Backing
+  out of the revisions returns to the branches. A repository with no projects
+  skips the list and opens these pickers directly; backing out then returns to
+  the repository list. The type (`claude`, the only one today, so it is not
+  asked) is fixed for the project's life; with more than one, the default is
+  the type of the repository's newest project.
 - **watch** *(running)* — show a live table of every host:port the proxy has
   allowed or denied this session, newest attempt first, and decide each host
   queued in `.pending/`: **a**llow,
-  **d**eny, **w**ildcard (allow `*.parent`), or **s**kip; a `u` prefix (`ua`,
-  `ud`, `uw`) writes the decision to the user-wide file instead. Ctrl-C
+  **d**eny, **w**ildcard (allow `*.parent`), or **s**kip *(default)*, which
+  decides nothing: the host's next request parks and asks again. A `u` prefix
+  (`ua`, `ud`, `uw`) writes the decision to the user-wide file instead. Ctrl-C
   returns to the menu; the session keeps running. If the session dies instead
   (a crash, or expired credentials), watch reports it with the last log
   lines — pointing at **login** when it looks like an auth failure — and
@@ -103,11 +116,13 @@ shown:
 - **resume** *(stopped)* — restart the session, then watch.
 - **stop** *(running)* — stop the session and its proxy.
 - **erase** *(stopped)* — delete the checkout and its metadata. Confirms first
-  if that would lose uncommitted changes or commits held nowhere else.
+  (no by default) if that would lose uncommitted changes or commits held
+  nowhere else.
 - **sync** — push the project's committed work to a branch of its repository,
   then stop the session (if running) and erase the project. See below.
 - **edit hosts** — edit `.hosts` in `$EDITOR`; the draft is validated before it
-  replaces the policy, so an invalid file never lands.
+  replaces the policy, so an invalid file never lands. An invalid draft offers
+  to **e**dit again *(default)* or **a**bandon.
 - **show hosts** / **show log** — print the project's policy followed by the
   user-wide one (plus any undecided `? host` lines), or the session + proxy
   log.
@@ -116,7 +131,8 @@ shown:
 
 An agent can't push from inside the sandbox, so integration happens from the
 outside: nacre pushes the checkout's `HEAD` to a branch of the canonical repo.
-Nothing is forced. The choice is either
+Nothing is forced. The choice is either of these, and the first row is the
+default:
 
 - **fast-forward `<branch>`** — offered for each branch whose tip is on the
   checkout's first-parent history (so, a project started from a branch's tip
@@ -126,12 +142,12 @@ Nothing is forced. The choice is either
   must be valid and not already exist. If nothing can be fast-forwarded, this
   is the only choice.
 
-A repository with no branches yet offers its (unborn) default branch, so the
-first sync gives its `HEAD` something to point at. It refuses a dirty tree, and
-a refusal — or a failed push, such as a branch that moved in the meantime —
-returns to the menu with nothing erased. On success it stops the session and
-erases the project. A project with nothing the repository lacks just offers to
-erase.
+Then it confirms (no by default) before pushing. A repository with no branches
+yet offers its (unborn) default branch, so the first sync gives its `HEAD`
+something to point at. It refuses a dirty tree, and a refusal — or a failed
+push, such as a branch that moved in the meantime — returns to the menu with
+nothing erased. On success it stops the session and erases the project. A
+project with nothing the repository lacks just offers to erase.
 
 ## Layout
 
@@ -186,8 +202,8 @@ Deny wins, and deny lines must come first so the file reads in precedence
 order. Malformed files are refused, never silently fixed.
 
 Besides each project's `.hosts` there is an optional user-wide policy at
-`~/.nacre/hosts` (same format, edited or shown from the menu's **user hosts**) that
-applies to every project. The project file takes precedence: the
+`~/.nacre/hosts` (same format, edited or shown from the menu's **user hosts
+file**) that applies to every project. The project file takes precedence: the
 user file is consulted only for hosts the project's policy does not mention at
 all, so a project `+ host` overrides a user-wide `- host` and vice versa.
 Hosts decided in neither file are parked as usual; decisions made in
