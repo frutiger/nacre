@@ -1217,11 +1217,11 @@ def main_menu() -> None:
     drops you here at login, and there is nothing to reach that is not an
     entry (or reachable from one)."""
     actions: list[tuple[str, Callable[[], None]]] = [
-        ("create", cmd_create),
-        ("work", repo_picker),
+        ("new repo", cmd_create),
+        ("new project", repo_picker),
         ("user hosts file", user_hosts_menu),
-        ("login", cmd_login),
-        ("update", cmd_update),
+        ("agent login", cmd_login),
+        ("update nacre", cmd_update),
     ]
     while True:
         # work: what you log in for
