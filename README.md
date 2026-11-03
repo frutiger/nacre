@@ -225,7 +225,8 @@ npm install -g @anthropic-ai/claude-code
 
 Install `nacre`, `help`, `update` and `menu.py` in the git user's
 `~/git-shell-commands/` — the three commands executable, `menu.py` not — with
-`git-shell` as the login shell. The git user needs Claude Code
-credentials: `ANTHROPIC_API_KEY`, or stored ones from the menu's **login**.
+`git-shell` as the login shell. The git user needs a claude.ai login, stored
+by the menu's **login**: `remote-control` accepts neither `ANTHROPIC_API_KEY`
+nor a `claude setup-token` token.
 Stored credentials expire eventually: **watch** reports the dead session when
 they do, and **login** renews them.

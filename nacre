@@ -395,13 +395,14 @@ class ClaudeAgent(AgentType):
         return cmd + ["--name", name]
 
     def login(self) -> None:
-        # claude's browserless OAuth flow: it prints a URL to open anywhere
-        # and asks for the code back, so it works over ssh. The credential
-        # lands under ~/.claude, which every session binds.
+        # a full claude.ai login, the only credential remote-control accepts.
+        # Over ssh it prints a URL to open anywhere and asks for the code
+        # back. The credential lands under ~/.claude, which every session
+        # binds, and refreshes itself from there.
         exe = shutil.which("claude")
         if exe is None:
             die("claude not found on PATH")
-        run_interactive([exe, "setup-token"])
+        run_interactive([exe, "auth", "login", "--claudeai"])
 
     def prepare(self, project_dir: Path) -> None:
         # claude refuses to launch headless in an untrusted workspace and
