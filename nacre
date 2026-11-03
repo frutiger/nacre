@@ -402,7 +402,17 @@ class ClaudeAgent(AgentType):
         exe = shutil.which("claude")
         if exe is None:
             die("claude not found on PATH")
-        run_interactive([exe, "auth", "login", "--claudeai"])
+        cmd = [exe, "auth", "login", "--claudeai"]
+        # an expired login leaves its account behind in ~/.claude.json:
+        # pre-fill its email so renewing is just confirming it
+        try:
+            account = json.loads((Path.home() / ".claude.json").read_text())
+            email = account.get("oauthAccount", {}).get("emailAddress")
+        except (OSError, ValueError, AttributeError):
+            email = None
+        if isinstance(email, str) and email:
+            cmd += ["--email", email]
+        run_interactive(cmd)
 
     def prepare(self, project_dir: Path) -> None:
         # claude refuses to launch headless in an untrusted workspace and
