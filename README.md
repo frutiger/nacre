@@ -60,9 +60,10 @@ there.
 
 - **create** — create a bare repo `<name>.git`, asking for its name (which has
   no default) and then its default branch (`main` if left blank)
-- **projects** *(default)* — browse repositories (each tagged `running/total`, most
-  recent HEAD commit first, which is the default; ones with no commits yet
-  last) and their projects; see below
+- **projects** *(default)* — browse repositories (each tagged `running/total`; ones
+  with running projects first, by when a running project's log last changed,
+  then the rest by most recent HEAD commit, ones with no commits yet last; the
+  first is the default) and their projects; see below
 - **user hosts file** — **edit** *(default)* or **show** the user-wide host
   policy layered under every project's own (see Host policy)
 - **login** — renew an agent type's credentials by re-running its login flow
