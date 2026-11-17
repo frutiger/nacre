@@ -82,7 +82,7 @@ update           switch these commands to another revision
 
 NAME_RE = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9._-]*$")
 # everything that lives beside the checkout in a project's directory; a repo
-# named like one of these keeps the legacy "worktree" checkout name
+# named like one of these never had a checkout named after it
 RESERVED_NAMES = frozenset({
     "worktree", "hosts", "hosts.lock", "hosts.tmp", "hosts.edit",
     "pending", "agent", "log", "pid", "proxy.pid", "sock",
@@ -261,14 +261,12 @@ class Project:
 
     @property
     def worktree(self) -> Path:
-        """The checkout, named after the repo: claude.ai/code labels a
-        session with its directory's basename, so a constant name would
-        label every project alike. Projects created before this naming
-        keep their legacy "worktree" checkout."""
-        legacy = self.dir / "worktree"
-        if legacy.is_dir() or self.repo in RESERVED_NAMES:
-            return legacy
-        return self.dir / self.repo
+        """The checkout, "worktree". Projects that already have a checkout
+        named after their repo keep it."""
+        named = self.dir / self.repo
+        if self.repo not in RESERVED_NAMES and named.is_dir():
+            return named
+        return self.dir / "worktree"
 
     @property
     def hosts(self) -> Path:

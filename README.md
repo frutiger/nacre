@@ -157,19 +157,18 @@ git directory; its projects are checkouts nested inside it:
 
 ```
 ~/<repo>.git/                        canonical bare repository
-~/<repo>.git/nacre/<proj>/<repo>     project checkout (detached HEAD)
+~/<repo>.git/nacre/<proj>/worktree   project checkout (detached HEAD)
 ~/<repo>.git/nacre/<proj>/hosts      host policy
 ~/<repo>.git/nacre/<proj>/pending/   hosts awaiting an allow/deny decision
 ~/<repo>.git/nacre/<proj>/log        session + proxy log
 ~/.nacre/hosts                       user-wide host policy (optional)
 ```
 
-Only the checkout is writable inside the sandbox. It is named after the repo,
-and the session is named `<repo>/<proj>`, so claude.ai/code — which labels a
-session with its directory's basename — shows `<repo>` as the grouping and
-`<repo>/<proj>` as the session. (Projects created before this naming keep a
-checkout named `worktree`.) Project names are unique only within a repository, so the
-menus are always scoped to one repository. Checkouts are cloned
+Only the checkout is writable inside the sandbox. The session is named
+`<repo>/<proj>`, which is how claude.ai/code titles it. (Projects whose
+checkout is named after the repo, from an earlier layout, keep it.) Project
+names are unique only within a repository, so the menus are always scoped to
+one repository. Checkouts are cloned
 `--no-hardlinks`, so a session never shares inodes with the canonical object
 store.
 
