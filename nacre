@@ -487,8 +487,8 @@ def start_session(p: Project, resume: bool) -> None:
         time.sleep(0.1)
 
     agent_type.prepare(p.worktree)
-    # the project alone: the repo already shows as the session's directory
-    run = agent_type.command(p.proj, resume)
+    # both parts: project names are unique only within a repository
+    run = agent_type.command(f"{p.repo}/{p.proj}", resume)
     # resolve the binary out here: the sandbox inherits a PATH it may not
     # be able to satisfy, and a clear early error beats one in the log
     exe = shutil.which(run[0])
