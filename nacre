@@ -1229,7 +1229,7 @@ def main_menu() -> None:
     entry (or reachable from one)."""
     actions: list[tuple[str, Callable[[], None]]] = [
         ("new repo", cmd_create),
-        ("new project", repo_picker),
+        ("projects", repo_picker),
         ("user hosts file", user_hosts_menu),
         ("agent login", cmd_login),
         ("update nacre", cmd_update),

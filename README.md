@@ -60,7 +60,7 @@ there.
 
 - **create** — create a bare repo `<name>.git`, asking for its name (which has
   no default) and then its default branch (`main` if left blank)
-- **work** *(default)* — browse repositories (each tagged `running/total`, most
+- **projects** *(default)* — browse repositories (each tagged `running/total`, most
   recent HEAD commit first, which is the default; ones with no commits yet
   last) and their projects; see below
 - **user hosts file** — **edit** *(default)* or **show** the user-wide host
@@ -83,7 +83,7 @@ importing `menu.py` as much as it rules out running `nacre`. That is why it
 keeps its own copy of the picker, and why the menu shells out to the script
 rather than duplicating it in the other direction.
 
-### Project actions (under **work**)
+### Project actions (under **projects**)
 
 From a repository you pick **new project** or an existing one; the default is
 the running project whose log changed last, or **new project** when none is
