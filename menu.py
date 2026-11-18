@@ -25,10 +25,11 @@ def prompt(text: str, default: str = "") -> str | None:
     return ans or default
 
 
-def confirm(text: str) -> bool:
-    """A [y/N] question: only an explicit yes is a yes, so backing out
-    declines."""
-    ans = prompt(f"{text} [y/N] ")
+def confirm(text: str, default: bool = False) -> bool:
+    """A yes/no question, [y/N] or with default [Y/n]: a blank line takes
+    the default, and backing out always declines."""
+    ans = prompt(f"{text} {'[Y/n]' if default else '[y/N]'} ",
+                 "y" if default else "")
     return ans is not None and ans.lower().startswith("y")
 
 

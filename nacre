@@ -999,7 +999,7 @@ def cmd_sync(p: Project) -> None:
             return
     if not confirm(f"push {n} commit(s) from {p.name} to "
                    f"{'new branch ' if new else 'branch '}{branch} in "
-                   f"{p.repo}.git, then {verb} the project?"):
+                   f"{p.repo}.git, then {verb} the project?", True):
         print("not synced")
         return
     if running:
