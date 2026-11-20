@@ -137,19 +137,28 @@ project's current state are shown, and the first — **watch** when running,
 ## Sync
 
 An agent can't push from inside the sandbox, so integration happens from the
-outside: nacre pushes the checkout's `HEAD` to a branch of the canonical repo.
-Nothing is forced. The choice is either of these, and the first row is the
+outside: nacre pushes the checkout's work to a branch of the canonical repo.
+Nothing is forced. The choice is one of these, and the first row is the
 default:
 
 - **fast-forward `<branch>`** — offered for each branch whose tip is on the
   checkout's first-parent history (so, a project started from a branch's tip
   whose branch has not moved since), default branch first; nothing is recorded
-  at project creation, it is worked out from ancestry when you sync; or
-- **new branch...** — asks for a name (the project's name if left blank) that
-  must be valid and not already exist. If nothing can be fast-forwarded, this
-  is the only choice.
+  at project creation, it is worked out from ancestry when you sync;
+- **new branch...** — `HEAD` as it is, history and all, on a branch that does
+  not exist yet: it asks for the name (the project's name if left blank), which
+  must be valid and not taken. The default when nothing can be fast-forwarded;
+- **new root (squashed)...** — a new branch, named the same way, whose history
+  starts over: one parentless commit holding `HEAD`'s tree and authorship, with
+  a message it asks for (`HEAD`'s if left blank); or
+- **new root (keep commits)...** — a new branch, named the same way, holding
+  only the project's own commits (`HEAD`'s first-parent history back to the
+  revision it started at), recommitted in a line whose oldest has no parent.
+  Each keeps its tree, authorship, dates and message; a merge keeps what it
+  merged, but not the side history. Not offered to a project that started
+  with no commits, which is a root already.
 
-Then it confirms (no by default) before pushing. A repository with no branches
+Then it confirms (yes by default) before pushing. A repository with no branches
 yet offers its (unborn) default branch, so the first sync gives its `HEAD`
 something to point at. It refuses a dirty tree, and a refusal — or a failed
 push, such as a branch that moved in the meantime — returns to the menu with

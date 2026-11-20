@@ -940,6 +940,53 @@ def ask_new_branch(p: Project) -> str | None:
             return name
 
 
+def project_commits(p: Project) -> list[str]:
+    """The project's own commits, oldest first: HEAD's first-parent history
+    back to the revision the checkout started at. Empty for a project that
+    started with no commits, whose whole history is its own already."""
+    start = start_of(p)
+    if not start:
+        return []
+    return git(p.worktree, "rev-list", "--reverse", "--first-parent", "HEAD",
+               f"^{start}").stdout.split()
+
+
+# a commit's tree, author, committer and message, NUL-separated
+COMMIT_FIELDS = "format:%T%x00%an%x00%ae%x00%ad%x00%cn%x00%ce%x00%cd%x00%B"
+
+
+def reroot(wt: Path, revs: list[str], message: str = "") -> str | None:
+    """Recommit revs, oldest first, as a chain whose first commit has no
+    parent. Each keeps its tree, author, committer (dates included) and
+    message, so nothing depends on who runs this; message, if given,
+    replaces the last one's. Returns the new tip, or None (after showing
+    git's complaint) if a commit could not be made."""
+    tip = ""
+    for rev in revs:
+        r = git(wt, "log", "-1", "--date=raw", f"--format={COMMIT_FIELDS}",
+                rev)
+        if r.returncode != 0:
+            sys.stderr.write(r.stderr)
+            return None
+        tree, an, ae, ad, cn, ce, cd, body = r.stdout.split("\0", 7)
+        if message and rev == revs[-1]:
+            body = message + "\n"
+        env = {**os.environ,
+               "GIT_AUTHOR_NAME": an, "GIT_AUTHOR_EMAIL": ae,
+               "GIT_AUTHOR_DATE": ad, "GIT_COMMITTER_NAME": cn,
+               "GIT_COMMITTER_EMAIL": ce, "GIT_COMMITTER_DATE": cd}
+        r = subprocess.run(
+            ["git", "-C", str(wt), "commit-tree", tree,
+             *(["-p", tip] if tip else [])],
+            input=body, env=env, capture_output=True, text=True,
+        )
+        if r.returncode != 0:
+            sys.stderr.write(r.stderr)
+            return None
+        tip = r.stdout.strip()
+    return tip
+
+
 def cmd_sync(p: Project) -> None:
     """Push the checkout's committed work into the canonical repo, then stop
     the session and erase the project, since its work now lives there.
@@ -947,10 +994,12 @@ def cmd_sync(p: Project) -> None:
     An agent can't push from inside the sandbox — the canonical repo is
     read-only there — so this runs out here, from the checkout. The work goes
     to a branch the checkout can fast-forward (found by ancestry, so nothing
-    is recorded about where the project started) or to a new branch. Nothing
-    is ever forced: an existing branch only moves forward, and a new name
-    must not exist yet. A refusal returns to the menu with the session
-    untouched."""
+    is recorded about where the project started) or to a new branch: either
+    HEAD as it is, or a new root, whose history starts over -- HEAD squashed
+    into one commit, or the project's own commits recommitted without the
+    history they started from. Nothing is ever forced: an existing branch
+    only moves forward, and a new name must not exist yet. A refusal returns
+    to the menu with the session untouched."""
     wt = p.worktree
 
     status = git(wt, "status", "--porcelain")
@@ -989,42 +1038,68 @@ def cmd_sync(p: Project) -> None:
         return
 
     targets = sync_targets(p)
+    own = project_commits(p)
+    choices = [*((f"fast-forward {b}", "ff") for b in targets),
+               ("new branch...", "branch"),
+               ("new root (squashed)...", "squash")]
+    # a project that started with no commits is a root already
+    if own:
+        choices.append(("new root (keep commits)...", "keep"))
+    # the first row: fast-forward the default branch when it can be, since
+    # sync_targets sorts it first, and otherwise a new branch
+    i = choose(f"sync {p.name} to:", [label for label, _ in choices], 0)
+    if i is None:
+        return
+    mode = choices[i][1]
     branch: str | None
-    new = True
-    if targets:
-        # the first row: fast-forward the default branch when it can be,
-        # since sync_targets sorts it first
-        i = choose(f"sync {p.name} to:",
-                   [*(f"fast-forward {b}" for b in targets), "new branch..."],
-                   0)
-        if i is None:
-            return
-        new = i == len(targets)
-        if not new:
-            branch = targets[i]
-    if new:
+    if mode == "ff":
+        branch = targets[i]
+    else:
         branch = ask_new_branch(p)
         if branch is None:
             return
-    if not confirm(f"push {n} commit(s) from {p.name} to "
-                   f"{'new branch ' if new else 'branch '}{branch} in "
-                   f"{p.repo}.git, then {verb} the project?", True):
+    message = ""
+    if mode == "squash":
+        # blank keeps HEAD's whole message, not just the subject shown
+        subject = git(wt, "log", "-1", "--format=%s", "HEAD").stdout.strip()
+        message = prompt(f"root commit message [{subject}]: ")
+        if message is None:
+            return
+    what = f"{n} commit(s)"
+    if mode == "squash":
+        what = "1 squashed root commit"
+    elif mode == "keep":
+        what = f"{len(own)} re-rooted commit(s)"
+    where = f"{'branch' if mode == 'ff' else 'new branch'} {branch}"
+    if not confirm(f"push {what} from {p.name} to {where} in {p.repo}.git, "
+                   f"then {verb} the project?", True):
         print("not synced")
         return
     if running:
         stop_and_wait(p)
 
+    rev: str | None = "HEAD"
+    if mode in ("squash", "keep"):
+        rev = reroot(wt, own if mode == "keep" else ["HEAD"], message)
+        if rev is None:
+            print(f"{p.name}: could not make the new root. Nothing erased; "
+                  f"sync again to retry.")
+            return
     ref = f"refs/heads/{branch}"
     # an existing branch takes a plain push, which git refuses unless it is a
     # fast-forward; a new one is pushed only if the name is still free
-    lease = [f"--force-with-lease={ref}:"] if new else []
-    if (u := git(wt, "push", *lease, "origin", f"HEAD:{ref}")).returncode != 0:
+    lease = [f"--force-with-lease={ref}:"] if mode != "ff" else []
+    if (u := git(wt, "push", *lease, "origin", f"{rev}:{ref}")).returncode != 0:
         sys.stderr.write(u.stdout + u.stderr)
         print(f"{p.name}: could not push to {branch}. Nothing erased; sync "
               f"again to retry.")
         return
-    print(f"pushed {n} commit(s) from {p.name} to "
-          f"{'new branch ' if new else ''}{branch} in {p.repo}.git")
+    print(f"pushed {what} from {p.name} to {where} in {p.repo}.git")
+    if rev != "HEAD":
+        # a new root holds HEAD's tree under other commits: point HEAD at
+        # them, so the tree stays clean and erase's guard checks what was
+        # pushed rather than the history the root left behind
+        git(wt, "update-ref", "HEAD", rev)
     # the push updated origin/<branch> here, so erase's `HEAD --not --remotes`
     # guard passes cleanly (and still backstops us if anything lived only in
     # the checkout)
