@@ -7,6 +7,9 @@ Layout, per project (one directory under the repo's nacre/):
     ~/<repo>.git/nacre/<proj>/pending/   hosts parked by the proxy, awaiting a
                                          decision (content: requested resource)
     ~/<repo>.git/nacre/<proj>/agent      agent type, written once by new
+    ~/<repo>.git/nacre/<proj>/start      revision the checkout started at,
+                                         written once by new (empty for a
+                                         repository that had no commits)
     ~/<repo>.git/nacre/<proj>/log        session + proxy log
     ~/<repo>.git/nacre/<proj>/pid        session pid (bwrap process group)
     ~/<repo>.git/nacre/<proj>/proxy.pid  proxy pid
@@ -53,6 +56,7 @@ import ssl
 import stat
 import subprocess
 import sys
+import tempfile
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -67,8 +71,8 @@ nacre <repo>   skip the picker and open one repository
 
 Everything is menu-driven: pick a repository, then a project (or "new"),
 then, for a new project, a branch and a revision on it to start from; for
-an existing one, an action (watch, resume, stop, sync, erase, edit hosts,
-show hosts, log).
+an existing one, an action (watch, resume, stop, sync, diff, erase, edit
+hosts, show hosts, log).
 """
 
 # what there is to type, for the no-terminal case. Both names are this file:
@@ -85,7 +89,7 @@ NAME_RE = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9._-]*$")
 # named like one of these never had a checkout named after it
 RESERVED_NAMES = frozenset({
     "worktree", "hosts", "hosts.lock", "hosts.tmp", "hosts.edit",
-    "pending", "agent", "log", "pid", "proxy.pid", "sock",
+    "pending", "agent", "start", "log", "pid", "proxy.pid", "sock",
 })
 LABEL = r"[a-z0-9](?:[a-z0-9-]*[a-z0-9])?"
 PATTERN_RE = re.compile(rf"^(?:\*\.)?{LABEL}(?:\.{LABEL})*$")
@@ -105,7 +109,8 @@ def die(msg: str) -> NoReturn:
     raise SystemExit(1)
 
 
-def run_interactive(argv: list[str]) -> None:
+def run_interactive(argv: list[str],
+                    env: dict[str, str] | None = None) -> None:
     """Hand the terminal to a child until it exits. A ctrl-c signals our
     whole process group, so it reaches us as well as the child; like
     system(3), leave it to the child alone, instead of unwinding every menu
@@ -113,7 +118,7 @@ def run_interactive(argv: list[str]) -> None:
     an ignored signal stays ignored across exec, a caught one does not."""
     prev = signal.signal(signal.SIGINT, lambda *_: None)
     try:
-        r = subprocess.run(argv, check=False)
+        r = subprocess.run(argv, check=False, env=env)
     finally:
         signal.signal(signal.SIGINT, prev)
     # a child killed by the ctrl-c leaves the cursor after its prompt; end
@@ -279,6 +284,10 @@ class Project:
     @property
     def agent(self) -> Path:
         return self.dir / "agent"
+
+    @property
+    def start(self) -> Path:
+        return self.dir / "start"
 
     @property
     def log(self) -> Path:
@@ -1022,6 +1031,69 @@ def cmd_sync(p: Project) -> None:
     cmd_erase(p)
 
 
+def start_of(p: Project) -> str:
+    """The revision the checkout started at, or "" when it started with no
+    commits. Projects from before nacre recorded it get the newest commit
+    of HEAD's history that the repository already had when last fetched."""
+    try:
+        return p.start.read_text().strip()
+    except OSError:
+        pass
+    out = git(p.worktree, "rev-list", "--boundary", "HEAD", "--not",
+              "--remotes").stdout.split()
+    boundary = [r[1:] for r in out if r.startswith("-")]
+    if boundary:
+        return boundary[0]
+    if out:
+        return ""
+    # nothing the repository lacks: HEAD is where it started, or behind it
+    return git(p.worktree, "rev-parse", "HEAD").stdout.strip()
+
+
+def cmd_diff(p: Project) -> None:
+    """Pick a revision between the project's start and its HEAD, and page
+    the checkout's diff against it -- uncommitted changes and untracked
+    files included -- then pick again. The start is the default, so a blank
+    line shows everything the project has done.
+
+    Untracked files are added intent-to-add to a copy of the index, so the
+    agent's own index is never touched, and a running session is fine."""
+    wt = p.worktree
+    if git(wt, "rev-parse", "-q", "--verify", "HEAD").returncode != 0:
+        print(f"{p.name} has no commits yet; nothing to diff against")
+        return
+    start = start_of(p)
+    # the commits since the start, newest first, then the start itself
+    revs = git(wt, "log", "--format=%H %h %s", "HEAD",
+               *([f"^{start}"] if start else [])).stdout.splitlines()
+    if start:
+        revs += git(wt, "log", "-1", "--format=%H %h %s",
+                    start).stdout.splitlines()
+    rows = [tuple(r.split(" ", 1)) for r in revs]
+    head = git(wt, "rev-parse", "HEAD").stdout.strip()
+    labels = []
+    for sha, label in rows:
+        tags = [t for t, at in (("HEAD", head), ("start", start)) if sha == at]
+        labels.append(f"{label}  ({', '.join(tags)})" if tags else label)
+    index = git(wt, "rev-parse", "--git-path", "index").stdout.strip()
+    with tempfile.TemporaryDirectory() as tmp:
+        env = {**os.environ, "GIT_INDEX_FILE": str(Path(tmp) / "index")}
+        while True:
+            i = choose(f"{p.name}: diff the checkout against:", labels,
+                       len(rows) - 1)
+            if i is None:
+                return
+            try:
+                shutil.copy(wt / index, env["GIT_INDEX_FILE"])
+            except OSError:
+                # no index yet: everything is untracked
+                Path(env["GIT_INDEX_FILE"]).unlink(missing_ok=True)
+            subprocess.run(["git", "-C", str(wt), "--no-optional-locks",
+                            "add", "-A", "-N"], env=env, capture_output=True)
+            run_interactive(["git", "-C", str(wt), "--no-optional-locks",
+                             "diff", rows[i][0]], env)
+
+
 def cmd_login() -> None:
     """Re-run an agent type's login flow, outside any sandbox. Credentials
     are shared by every project of that type: running sessions pick the new
@@ -1087,6 +1159,7 @@ def cmd_new(p: Project, type_name: str, start: str = "") -> None:
             check=True,
         )
     p.agent.write_text(f"{type_name}\n")
+    p.start.write_text(f"{start}\n")
     p.hosts.write_text(
         "# nacre host policy: '- host' denies, '+ host' allows; denies come\n"
         "# first, and deny wins. '*.example.com' matches subdomains.\n"
@@ -1409,6 +1482,7 @@ def project_menu(p: Project, watch: bool = False) -> None:
         # valid in either state: sync stops a running session itself (after
         # confirming), and refusals leave it untouched
         actions.append(("sync", lambda: cmd_sync(p)))
+        actions.append(("diff", lambda: cmd_diff(p)))
         actions.append(("edit hosts", lambda: edit_hosts(p.hosts)))
         actions.append(("show hosts", lambda: cmd_hosts(p)))
         actions.append(("show log", lambda: cmd_log(p)))

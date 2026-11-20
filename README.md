@@ -121,6 +121,12 @@ project's current state are shown, and the first — **watch** when running,
   nowhere else.
 - **sync** — push the project's committed work to a branch of its repository,
   then stop the session (if running) and erase the project. See below.
+- **diff** — pick a revision from the one the project started at to its
+  `HEAD` (newest first; the start by default), and page the checkout's diff
+  against it: uncommitted changes and untracked files included, so the
+  default shows everything the project has done. Viewing returns to the list
+  to pick another. Untracked files go into a throwaway copy of the index, so
+  this is safe while the session runs.
 - **edit hosts** — edit `.hosts` in `$EDITOR`; the draft is validated before it
   replaces the policy, so an invalid file never lands. An invalid draft offers
   to **e**dit again *(default)* or **a**bandon.
@@ -159,6 +165,7 @@ git directory; its projects are checkouts nested inside it:
 ~/<repo>.git/                        canonical bare repository
 ~/<repo>.git/nacre/<proj>/worktree   project checkout (detached HEAD)
 ~/<repo>.git/nacre/<proj>/hosts      host policy
+~/<repo>.git/nacre/<proj>/start      revision the checkout started at
 ~/<repo>.git/nacre/<proj>/pending/   hosts awaiting an allow/deny decision
 ~/<repo>.git/nacre/<proj>/log        session + proxy log
 ~/.nacre/hosts                       user-wide host policy (optional)
