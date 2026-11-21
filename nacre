@@ -1126,10 +1126,12 @@ def start_of(p: Project) -> str:
 
 
 def cmd_diff(p: Project) -> None:
-    """Pick a revision between the project's start and its HEAD, and page
-    the checkout's diff against it -- uncommitted changes and untracked
-    files included -- then pick again. The start is the default, so a blank
-    line shows everything the project has done.
+    """Pick an old revision between the project's start and its HEAD, then
+    the checkout itself -- uncommitted changes and untracked files included
+    -- or a newer revision, and page the diff between them, then pick again.
+    The defaults are the start and the checkout, so two blank lines show
+    everything the project has done. Backing out of the new end returns to
+    the old.
 
     Untracked files are added intent-to-add to a copy of the index, so the
     agent's own index is never touched, and a running session is fine."""
@@ -1154,10 +1156,19 @@ def cmd_diff(p: Project) -> None:
     with tempfile.TemporaryDirectory() as tmp:
         env = {**os.environ, "GIT_INDEX_FILE": str(Path(tmp) / "index")}
         while True:
-            i = choose(f"{p.name}: diff the checkout against:", labels,
-                       len(rows) - 1)
+            i = choose(f"{p.name}: diff from:", labels, len(rows) - 1)
             if i is None:
                 return
+            # the checkout (the default), then the revisions newer than the
+            # old one
+            j = choose(f"{p.name}: diff {rows[i][1].split(' ', 1)[0]} to:",
+                       ["checkout (uncommitted changes)"] + labels[:i], 0)
+            if j is None:
+                continue
+            if j:
+                run_interactive(["git", "-C", str(wt), "--no-optional-locks",
+                                 "diff", rows[i][0], rows[j - 1][0]])
+                continue
             try:
                 shutil.copy(wt / index, env["GIT_INDEX_FILE"])
             except OSError:

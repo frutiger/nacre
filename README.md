@@ -121,12 +121,13 @@ project's current state are shown, and the first — **watch** when running,
   nowhere else.
 - **sync** — push the project's committed work to a branch of its repository,
   then stop the session (if running) and erase the project. See below.
-- **diff** — pick a revision from the one the project started at to its
-  `HEAD` (newest first; the start by default), and page the checkout's diff
-  against it: uncommitted changes and untracked files included, so the
-  default shows everything the project has done. Viewing returns to the list
-  to pick another. Untracked files go into a throwaway copy of the index, so
-  this is safe while the session runs.
+- **diff** — pick an old revision from the one the project started at to its
+  `HEAD` (newest first; the start by default), then what to diff it to: the
+  checkout itself *(default)*, which includes uncommitted changes and
+  untracked files, or a newer revision. The diff between them is paged, so
+  the defaults show everything the project has done. Backing out of the new
+  end returns to the old, and viewing returns to the old to pick again. Untracked files go into a throwaway copy of the index, so this is
+  safe while the session runs.
 - **edit hosts** — edit `.hosts` in `$EDITOR`; the draft is validated before it
   replaces the policy, so an invalid file never lands. An invalid draft offers
   to **e**dit again *(default)* or **a**bandon.
