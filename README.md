@@ -139,8 +139,8 @@ project's current state are shown, and the first — **watch** when running,
 
 An agent can't push from inside the sandbox, so integration happens from the
 outside: nacre pushes the checkout's work to a branch of the canonical repo.
-Nothing is forced. The choice is one of these, and the first row is the
-default:
+Nothing is forced unless you pick a force-push. The choice is one of these,
+and the first row is the default:
 
 - **fast-forward `<branch>`** — offered for each branch whose tip is on the
   checkout's first-parent history (so, a project started from a branch's tip
@@ -157,9 +157,15 @@ default:
   revision it started at), recommitted in a line whose oldest has no parent.
   Each keeps its tree, authorship, dates and message; a merge keeps what it
   merged, but not the side history. Not offered to a project that started
-  with no commits, which is a root already.
+  with no commits, which is a root already; or
+- **force-push `<branch>`** — offered for each existing branch (default branch
+  first), but only when nothing can be fast-forwarded: `HEAD` as it is
+  replaces the branch, discarding its commits the checkout lacks. The push is
+  leased to the tip fetched when the menu was built, so it fails rather than
+  drop anything pushed since.
 
-Then it confirms (yes by default) before pushing. A repository with no branches
+Then it confirms before pushing: yes by default, but no for a force-push,
+whose prompt says how many of the branch's commits it would discard. A repository with no branches
 yet offers its (unborn) default branch, so the first sync gives its `HEAD`
 something to point at. It refuses a dirty tree, and a refusal — or a failed
 push, such as a branch that moved in the meantime — returns to the menu with

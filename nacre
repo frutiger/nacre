@@ -922,6 +922,22 @@ def sync_targets(p: Project) -> list[str]:
     return names
 
 
+def force_targets(p: Project) -> dict[str, str]:
+    """The repo's branches, mapped to their tips as last fetched, default
+    branch first: what a force-push could replace."""
+    wt, canon = p.worktree, p.gitdir
+    default = git(canon, "symbolic-ref", "-q", "--short", "HEAD").stdout.strip()
+    tips: dict[str, str] = {}
+    rows = git(wt, "for-each-ref", "--format=%(refname) %(objectname)",
+               "refs/remotes/origin").stdout.splitlines()
+    for row in rows:
+        ref, sha = row.split()
+        name = ref.removeprefix("refs/remotes/origin/")
+        if name != "HEAD":
+            tips[name] = sha
+    return dict(sorted(tips.items(), key=lambda t: (t[0] != default, t[0])))
+
+
 def ask_new_branch(p: Project) -> str | None:
     """Prompt for the name of a branch that does not exist yet, defaulting
     to the project's name; None if the user backs out."""
@@ -997,9 +1013,11 @@ def cmd_sync(p: Project) -> None:
     is recorded about where the project started) or to a new branch: either
     HEAD as it is, or a new root, whose history starts over -- HEAD squashed
     into one commit, or the project's own commits recommitted without the
-    history they started from. Nothing is ever forced: an existing branch
-    only moves forward, and a new name must not exist yet. A refusal returns
-    to the menu with the session untouched."""
+    history they started from. Only when no branch can be fast-forwarded is
+    an existing branch offered for a force-push, leased to the tip last
+    fetched so commits pushed since are never lost; otherwise an existing
+    branch only moves forward, and a new name must not exist yet. A refusal
+    returns to the menu with the session untouched."""
     wt = p.worktree
 
     status = git(wt, "status", "--porcelain")
@@ -1045,6 +1063,8 @@ def cmd_sync(p: Project) -> None:
     # a project that started with no commits is a root already
     if own:
         choices.append(("new root (keep commits)...", "keep"))
+    forced = {} if targets else force_targets(p)
+    choices += [(f"force-push {b}", "force") for b in forced]
     # the first row: fast-forward the default branch when it can be, since
     # sync_targets sorts it first, and otherwise a new branch
     i = choose(f"sync {p.name} to:", [label for label, _ in choices], 0)
@@ -1054,6 +1074,8 @@ def cmd_sync(p: Project) -> None:
     branch: str | None
     if mode == "ff":
         branch = targets[i]
+    elif mode == "force":
+        branch = choices[i][0].removeprefix("force-push ")
     else:
         branch = ask_new_branch(p)
         if branch is None:
@@ -1070,9 +1092,18 @@ def cmd_sync(p: Project) -> None:
         what = "1 squashed root commit"
     elif mode == "keep":
         what = f"{len(own)} re-rooted commit(s)"
-    where = f"{'branch' if mode == 'ff' else 'new branch'} {branch}"
-    if not confirm(f"push {what} from {p.name} to {where} in {p.repo}.git, "
-                   f"then {verb} the project?", True):
+    fresh = mode in ("branch", "squash", "keep")
+    where = f"{'new branch' if fresh else 'branch'} {branch}"
+    if mode == "force":
+        lost = git(wt, "rev-list", "--count", forced[branch], "--not",
+                   "HEAD").stdout.strip()
+        ok = confirm(f"force-push {what} from {p.name} to {where} in "
+                     f"{p.repo}.git, discarding its {lost} commit(s) not in "
+                     f"{p.name}, then {verb} the project?")
+    else:
+        ok = confirm(f"push {what} from {p.name} to {where} in {p.repo}.git, "
+                     f"then {verb} the project?", True)
+    if not ok:
         print("not synced")
         return
     if running:
@@ -1086,9 +1117,14 @@ def cmd_sync(p: Project) -> None:
                   f"sync again to retry.")
             return
     ref = f"refs/heads/{branch}"
-    # an existing branch takes a plain push, which git refuses unless it is a
-    # fast-forward; a new one is pushed only if the name is still free
-    lease = [f"--force-with-lease={ref}:"] if mode != "ff" else []
+    # a fast-forward takes a plain push, which git refuses unless it is one;
+    # a force-push only replaces the tip the menu was built from, and a new
+    # branch is pushed only if the name is still free
+    lease: list[str] = []
+    if mode == "force":
+        lease = [f"--force-with-lease={ref}:{forced[branch]}"]
+    elif mode != "ff":
+        lease = [f"--force-with-lease={ref}:"]
     if (u := git(wt, "push", *lease, "origin", f"{rev}:{ref}")).returncode != 0:
         sys.stderr.write(u.stdout + u.stderr)
         print(f"{p.name}: could not push to {branch}. Nothing erased; sync "
