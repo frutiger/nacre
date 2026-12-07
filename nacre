@@ -381,6 +381,7 @@ class AgentType:
     state_files: tuple[str, ...]   # $HOME-relative files bound writable
     auth_hints: tuple[str, ...] = ()   # lowercase log fragments that mean
                                        # the agent's credentials expired
+    env: tuple[tuple[str, str], ...] = ()   # variables set in the sandbox
 
     def command(self, name: str, resume: bool) -> list[str]:
         raise NotImplementedError
@@ -443,6 +444,9 @@ AGENT_TYPES: dict[str, AgentType] = {
         state_files=(".claude.json",),
         auth_hints=("oauth token", "invalid api key", "run /login",
                     "authentication_error"),
+        # remote-control takes no --effort flag, but the sessions it spawns
+        # inherit this from its environment
+        env=(("CLAUDE_CODE_EFFORT_LEVEL", "xhigh"),),
     ),
 }
 
@@ -527,6 +531,7 @@ def start_session(p: Project, resume: bool) -> None:
         "--cap-add", "CAP_NET_ADMIN",
         "--setenv", "HTTP_PROXY", f"http://127.0.0.1:{PROXY_PORT}",
         "--setenv", "HTTPS_PROXY", f"http://127.0.0.1:{PROXY_PORT}",
+        *(a for k, v in agent_type.env for a in ("--setenv", k, v)),
         "--chdir", str(p.worktree),
         "sh", "-c", inner,
     ]
