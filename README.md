@@ -105,8 +105,10 @@ project's current state are shown, and the first — **watch** when running,
   asked) is fixed for the project's life; with more than one, the default is
   the type of the repository's newest project.
 - **watch** *(running)* — show a live table of every host:port the proxy has
-  allowed or denied this session, newest attempt first, and decide each host
-  queued in `.pending/`: **a**llow,
+  allowed or denied this session, newest attempt first, with a **BY** column
+  naming the file that decided: `p` the project's hosts, `u` the user-wide
+  ones (blank when neither did: a disallowed port, or a park that timed out).
+  It also decides each host queued in `.pending/`: **a**llow,
   **d**eny, **w**ildcard (allow `*.parent`), or **s**kip *(default)*, which
   decides nothing: the host's next request parks and asks again. A `u` prefix
   (`ua`, `ud`, `uw`) writes the decision to the user-wide file instead. Ctrl-C

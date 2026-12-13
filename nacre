@@ -237,11 +237,19 @@ class LayeredPolicy:
     project: Policy
     user: Policy
 
-    def decide(self, host: str) -> str:
+    def ruling(self, host: str) -> tuple[str, str]:
+        """The verdict and the file that gave it: 'project', 'user', or ''
+        while the verdict is 'unknown'."""
         verdict = self.project.decide(host)
-        if verdict == "unknown":
-            verdict = self.user.decide(host)
-        return verdict
+        if verdict != "unknown":
+            return verdict, "project"
+        verdict = self.user.decide(host)
+        if verdict != "unknown":
+            return verdict, "user"
+        return verdict, ""
+
+    def decide(self, host: str) -> str:
+        return self.ruling(host)[0]
 
 
 # ---------------------------------------------------------------- project
@@ -605,20 +613,27 @@ def wildcard_of(host: str) -> str:
     return "*." + ".".join(parts[1:]) if len(parts) > 2 else f"*.{host}"
 
 
-# a proxy decision line in the shared log: timestamp, verdict, then the
-# host:port it concerns. Anchored to the line start so agent output merely
-# mentioning these words is not mistaken for one.
+# a proxy decision line in the shared log: timestamp, verdict, the
+# host:port it concerns, then which hosts file decided, if one did. Anchored
+# to the line start so agent output merely mentioning these words is not
+# mistaken for one.
 DECISION_RE = re.compile(
     r"^(\S+) proxy: (allow|deny|park|unreachable) ([^\s:]+:\d+)"
+    r"(?: \((project|user) hosts\))?"
 )
 VERDICT_COLOR = {"allow": "32", "deny": "31", "park": "33",
                  "unreachable": "33"}
+# watch's BY column: the hosts file behind a verdict, in the same letter
+# its prompt uses for user-wide decisions
+LAYER_MARK = {"project": "p", "user": "u"}
+LAYER_LEGEND = "(BY: p = project, u = user-wide)"
 
 
 @dataclass
 class Row:
     when: str      # timestamp of the last attempt
     verdict: str   # outcome of the last attempt
+    layer: str     # hosts file behind that outcome; '' if neither decided
     hits: int      # decisions so far (a park is not one until it resolves)
 
 
@@ -651,9 +666,9 @@ class DecisionTable:
         m = DECISION_RE.match(line)
         if not m:
             return False
-        when, verdict, key = m.groups()
-        row = self.rows.pop(key, None) or Row(when, verdict, 0)
-        row.when, row.verdict = when, verdict
+        when, verdict, key, layer = m.groups()
+        row = self.rows.pop(key, None) or Row(when, verdict, "", 0)
+        row.when, row.verdict, row.layer = when, verdict, layer or ""
         if verdict != "park":
             row.hits += 1
         # reinserting keeps the dict in last-access order
@@ -683,17 +698,25 @@ class DecisionTable:
     def render(self, width: int, height: int) -> list[str]:
         """The table as at most `height` lines of at most `width` columns
         (so none wraps and the line count is exact)."""
-        head = f"{'LAST':<8}  {'VERDICT':<11}  {'HITS':>5}  HOST:PORT"
+        head = (f"{'LAST':<8}  {'VERDICT':<11}  {'BY':<2}  {'HITS':>5}  "
+                f"HOST:PORT")
+        # the legend goes whole or not at all
+        if len(head) + 3 + len(LAYER_LEGEND) <= width:
+            head += f"   \x1b[2m{LAYER_LEGEND}\x1b[0m"
+        else:
+            head = head[:width]
         rows = list(reversed(self.rows.items()))
-        out = [head[:width]]
+        out = [head]
         room = max(height - 1, 0)
         shown = rows if len(rows) <= room else rows[:max(room - 1, 0)]
         for key, r in shown:
             color = VERDICT_COLOR[r.verdict]
+            mark = LAYER_MARK.get(r.layer, "")
             line = (f"{r.when[11:19]:<8}  \x1b[{color}m{r.verdict:<11}\x1b[0m"
-                    f"  {r.hits:>5}  {key}")
-            # escapes take no columns: 8 + 2 + 11 + 2 + 5 + 2 fixed ahead
-            out.append(line[:len(line) - len(key)] + key[:max(width - 30, 0)])
+                    f"  {mark:<2}  {r.hits:>5}  {key}")
+            # escapes take no columns: 8 + 2 + 11 + 2 + 2 + 2 + 5 + 2 fixed
+            # ahead
+            out.append(line[:len(line) - len(key)] + key[:max(width - 34, 0)])
         if len(shown) < len(rows) and room:
             out.append(f"… {len(rows) - len(shown)} more"[:width])
         return out[:height]
@@ -1728,7 +1751,7 @@ async def serve_client(
         await refuse("403 Forbidden")
         return
 
-    verdict = policy.decide(host)
+    verdict, layer = policy.ruling(host)
     if verdict == "unknown":
         # park: leave the request unanswered until a decision lands in the
         # policy file, or time out with a 403; the pending entry survives
@@ -1744,10 +1767,12 @@ async def serve_client(
         deadline = time.monotonic() + PARK_TIMEOUT_S
         while verdict == "unknown" and time.monotonic() < deadline:
             await asyncio.sleep(POLICY_POLL_S)
-            verdict = policy.decide(host)
+            verdict, layer = policy.ruling(host)
 
+    # which hosts file decided, for watch; none when a park timed out
+    by = f" ({layer} hosts)" if layer else ""
     if verdict != "allow":
-        proxy_log(f"deny {host}:{port}")
+        proxy_log(f"deny {host}:{port}{by}")
         await refuse("403 Forbidden")
         return
     try:
@@ -1758,10 +1783,10 @@ async def serve_client(
             host, port, ssl=ssl.create_default_context() if use_tls else None,
         )
     except (OSError, ssl.SSLError) as e:
-        proxy_log(f"unreachable {host}:{port}: {e}")
+        proxy_log(f"unreachable {host}:{port}{by}: {e}")
         await refuse("502 Bad Gateway")
         return
-    proxy_log(f"allow {host}:{port}")
+    proxy_log(f"allow {host}:{port}{by}")
     if is_connect:
         writer.write(b"HTTP/1.1 200 Connection Established\r\n\r\n")
     else:
