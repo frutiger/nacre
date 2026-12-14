@@ -123,6 +123,8 @@ project's current state are shown, and the first — **watch** when running,
   nowhere else.
 - **sync** — push the project's committed work to a branch of its repository,
   then stop the session (if running) and erase the project. See below.
+- **push** — sync without the ending: push the same way, but leave the
+  project, and its session if running, as it is. See below.
 - **diff** — pick an old revision from the one the project started at to its
   `HEAD` (newest first; the start by default), then what to diff it to: the
   checkout itself *(default)*, which includes uncommitted changes and
@@ -172,7 +174,20 @@ yet offers its (unborn) default branch, so the first sync gives its `HEAD`
 something to point at. It refuses a dirty tree, and a refusal — or a failed
 push, such as a branch that moved in the meantime — returns to the menu with
 nothing erased. On success it stops the session and erases the project. A
-project with nothing the repository lacks just offers to erase.
+project with nothing the repository lacks just offers to erase. What it
+pushes is `HEAD` as it was when the menu was built: commits a running
+session makes during the prompts are left for the next sync or push, and
+the erase finds them and asks first.
+
+**push** is sync without the stop and erase: the same choice, pushed the
+same way, after which the project — and its session, if running — carries
+on; its confirm says nothing about erasing, and a project with nothing the
+repository lacks just says so. It pushes committed work without needing a
+clean tree, since nothing is erased: uncommitted changes stay in the
+checkout, unpushed. After a new root, the checkout's `HEAD` moves onto the
+re-rooted commits, which hold its tree, so no file changes under the
+session and the next push can fast-forward that branch; if the session has
+committed since the menu was built, `HEAD` stays where it is instead.
 
 ## Layout
 
