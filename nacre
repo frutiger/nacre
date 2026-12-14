@@ -71,8 +71,8 @@ nacre <repo>   skip the picker and open one repository
 
 Everything is menu-driven: pick a repository, then a project (or "new"),
 then, for a new project, a branch and a revision on it to start from; for
-an existing one, an action (watch, resume, stop, sync, push, diff, erase,
-edit hosts, show hosts, log).
+an existing one, an action (watch, resume, stop, sync, diff, erase, edit
+hosts, show hosts, log).
 """
 
 # what there is to type, for the no-terminal case. Both names are this file:
@@ -1030,33 +1030,31 @@ def reroot(wt: Path, revs: list[str], message: str = "") -> str | None:
     return tip
 
 
-def cmd_sync(p: Project, erase: bool = True) -> None:
-    """Push the checkout's committed work into the canonical repo, then stop
-    the session and erase the project, since its work now lives there.
-    Without erase (the menu's push), push alone: the project, and its
-    session if running, carries on from what was pushed.
+def cmd_sync(p: Project) -> None:
+    """Push the checkout's committed work into the canonical repo, then
+    either keep the project (the default), its session carrying on if
+    running, or stop the session and erase the project, since its work now
+    lives there.
 
     An agent can't push from inside the sandbox — the canonical repo is
     read-only there — so this runs out here, from the checkout. The work goes
     to a branch the checkout can fast-forward (found by ancestry, so nothing
     is recorded about where the project started) or to a new branch: either
-    HEAD as it is, or a new root, whose history starts over -- HEAD squashed
-    into one commit, or the project's own commits recommitted without the
-    history they started from. Only when no branch can be fast-forwarded is
-    an existing branch offered for a force-push, leased to the tip last
+    HEAD as it is, or, when erasing, a new root, whose history starts over
+    -- HEAD squashed into one commit, or the project's own commits
+    recommitted without the history they started from. A kept project goes
+    on from its own history, which a new root's branch would not share, so
+    it is offered none. Only when no branch can be fast-forwarded is an
+    existing branch offered for a force-push, leased to the tip last
     fetched so commits pushed since are never lost; otherwise an existing
     branch only moves forward, and a new name must not exist yet. A refusal
     returns to the menu with the session untouched.
 
     What is pushed is HEAD as it was when the menu was built: a running
     session goes on committing during the prompts, and its newer commits
-    are left for the next sync or push rather than going out unseen (sync's
-    erase then finds them, and asks first)."""
+    are left for the next sync rather than going out unseen (erase then
+    finds them, and asks first)."""
     wt = p.worktree
-    act = "sync" if erase else "push"
-    # what to say when a step fails, after which the project is still there
-    retry = ("Nothing erased; sync again to retry" if erase
-             else "Push again to retry")
 
     status = git(wt, "status", "--porcelain")
     if status.returncode != 0:
@@ -1064,20 +1062,12 @@ def cmd_sync(p: Project, erase: bool = True) -> None:
         return
     r = git(wt, "rev-parse", "-q", "--verify", "HEAD")
     if r.returncode != 0:
-        print(f"{p.name} has no commits yet; nothing to {act}")
+        print(f"{p.name} has no commits yet; nothing to sync")
         return
     head = r.stdout.strip()
-    # committed work only. Erasing would discard the agent's uncommitted
-    # changes, so sync refuses a dirty tree, checked before stopping so a
-    # refusal leaves the session untouched; push keeps the checkout, and
-    # the changes with it.
-    if status.stdout.strip():
-        if erase:
-            print(f"{p.name} has uncommitted changes; commit or discard them "
-                  f"in the session first (nothing synced)")
-            return
-        print(f"{p.name} has uncommitted changes; they stay in the checkout, "
-              f"unpushed")
+    # committed work only: erasing would discard the agent's uncommitted
+    # changes, so a dirty tree is never erased; kept, it stays as it is
+    dirty = bool(status.stdout.strip())
 
     # bring the checkout's view of the repo up to date; reads committed
     # history only, so it is safe while the session still runs
@@ -1091,7 +1081,8 @@ def cmd_sync(p: Project, erase: bool = True) -> None:
     verb = "stop and erase" if running else "erase"
     if n == "0":
         print(f"{p.name} has no commits that {p.repo}.git lacks")
-        if not erase:
+        # erasing is all that is left to offer, and never over a dirty tree
+        if dirty:
             return
         if not confirm(f"{verb} the project?"):
             print("not erased")
@@ -1101,19 +1092,33 @@ def cmd_sync(p: Project, erase: bool = True) -> None:
         cmd_erase(p)
         return
 
+    if dirty:
+        print(f"{p.name} has uncommitted changes, which stay in the checkout "
+              f"unpushed, so the project is kept (to erase it, commit or "
+              f"discard them in the session first)")
+        erase = False
+    else:
+        # keep by default: erasing is the step that cannot be undone
+        i = choose(f"sync {p.name}, then:",
+                   ["keep the project", f"{verb} the project"], 0)
+        if i is None:
+            return
+        erase = i == 1
+
     targets = sync_targets(p, head)
     own = project_commits(p, head)
     choices = [*((f"fast-forward {b}", "ff") for b in targets),
-               ("new branch...", "branch"),
-               ("new root (squashed)...", "squash")]
-    # a project that started with no commits is a root already
-    if own:
-        choices.append(("new root (keep commits)...", "keep"))
+               ("new branch...", "branch")]
+    if erase:
+        choices.append(("new root (squashed)...", "squash"))
+        # a project that started with no commits is a root already
+        if own:
+            choices.append(("new root (keep commits)...", "keep"))
     forced = {} if targets else force_targets(p)
     choices += [(f"force-push {b}", "force") for b in forced]
     # the first row: fast-forward the default branch when it can be, since
     # sync_targets sorts it first, and otherwise a new branch
-    i = choose(f"{act} {p.name} to:", [label for label, _ in choices], 0)
+    i = choose(f"sync {p.name} to:", [label for label, _ in choices], 0)
     if i is None:
         return
     mode = choices[i][1]
@@ -1151,10 +1156,13 @@ def cmd_sync(p: Project, erase: bool = True) -> None:
         ok = confirm(f"push {what} from {p.name} to {where} in {p.repo}.git"
                      f"{then}?", True)
     if not ok:
-        print(f"not {'synced' if erase else 'pushed'}")
+        print("not synced")
         return
-    if running and erase:
+    if erase and running:
         stop_and_wait(p)
+    # what to say when a step fails, after which the project is still there
+    retry = ("Nothing erased; sync again to retry" if erase
+             else "Sync again to retry")
 
     rev: str | None = head
     if mode in ("squash", "keep"):
@@ -1176,20 +1184,20 @@ def cmd_sync(p: Project, erase: bool = True) -> None:
         print(f"{p.name}: could not push to {branch}. {retry}.")
         return
     print(f"pushed {what} from {p.name} to {where} in {p.repo}.git")
+    if not erase:
+        return
     # a new root holds head's tree under other commits: point HEAD at them,
-    # so a later push can fast-forward the branch and erase's guard checks
-    # what was pushed rather than the history the root left behind. Same
-    # tree, so a running session's checkout and index are untouched; but
-    # only from head, so commits the session made since are never dropped
+    # so erase's guard checks what was pushed rather than the history the
+    # root left behind; but only from head, so commits the session made
+    # before it stopped still count against the guard
     if (rev != head
             and git(wt, "update-ref", "HEAD", rev, head).returncode != 0):
-        print(f"{p.name} has moved on since the menu was built, so its HEAD "
-              f"stays on its own history rather than {branch}'s")
-    if erase:
-        # the push updated origin/<branch> here, so erase's `HEAD --not
-        # --remotes` guard passes cleanly (and still backstops us if
-        # anything lived only in the checkout)
-        cmd_erase(p)
+        print(f"{p.name} has commits made since the menu was built, which "
+              f"{branch} lacks")
+    # the push updated origin/<branch> here, so erase's `HEAD --not
+    # --remotes` guard passes cleanly (and still backstops us if anything
+    # lived only in the checkout)
+    cmd_erase(p)
 
 
 def start_of(p: Project) -> str:
@@ -1651,10 +1659,10 @@ def project_menu(p: Project, watch: bool = False) -> None:
         else:
             actions.append(("resume", lambda: resume(p)))
             actions.append(("erase", lambda: cmd_erase(p)))
-        # valid in either state: sync stops a running session itself (after
-        # confirming), push leaves it running, and refusals leave it untouched
+        # valid in either state: sync keeps the project by default, stops a
+        # running session itself only to erase it (after confirming), and
+        # refusals leave it untouched
         actions.append(("sync", lambda: cmd_sync(p)))
-        actions.append(("push", lambda: cmd_sync(p, erase=False)))
         actions.append(("diff", lambda: cmd_diff(p)))
         actions.append(("edit hosts", lambda: edit_hosts(p.hosts)))
         actions.append(("show hosts", lambda: cmd_hosts(p)))

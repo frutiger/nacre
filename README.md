@@ -122,9 +122,8 @@ project's current state are shown, and the first — **watch** when running,
   (no by default) if that would lose uncommitted changes or commits held
   nowhere else.
 - **sync** — push the project's committed work to a branch of its repository,
-  then stop the session (if running) and erase the project. See below.
-- **push** — sync without the ending: push the same way, but leave the
-  project, and its session if running, as it is. See below.
+  then keep the project *(default)* or stop the session (if running) and
+  erase it. See below.
 - **diff** — pick an old revision from the one the project started at to its
   `HEAD` (newest first; the start by default), then what to diff it to: the
   checkout itself *(default)*, which includes uncommitted changes and
@@ -143,8 +142,17 @@ project's current state are shown, and the first — **watch** when running,
 
 An agent can't push from inside the sandbox, so integration happens from the
 outside: nacre pushes the checkout's work to a branch of the canonical repo.
-Nothing is forced unless you pick a force-push. The choice is one of these,
-and the first row is the default:
+First it asks what becomes of the project once its work is pushed:
+
+- **keep the project** *(default)* — it carries on, and so does its session
+  if running. Uncommitted changes don't stop a sync: they stay in the
+  checkout, unpushed, and with them a sync can only keep the project, so it
+  says so and skips this question; or
+- **erase the project** (**stop and erase** when running) — its work now
+  lives in the repository, so the session stops and the project is erased.
+
+Then where the work goes. Nothing is forced unless you pick a force-push.
+The choice is one of these, and the first row is the default:
 
 - **fast-forward `<branch>`** — offered for each branch whose tip is on the
   checkout's first-parent history (so, a project started from a branch's tip
@@ -153,12 +161,14 @@ and the first row is the default:
 - **new branch...** — `HEAD` as it is, history and all, on a branch that does
   not exist yet: it asks for the name (the project's name if left blank), which
   must be valid and not taken. The default when nothing can be fast-forwarded;
-- **new root (squashed)...** — a new branch, named the same way, whose history
-  starts over: one parentless commit holding `HEAD`'s tree and authorship, with
-  a message it asks for (`HEAD`'s if left blank); or
-- **new root (keep commits)...** — a new branch, named the same way, holding
-  only the project's own commits (`HEAD`'s first-parent history back to the
-  revision it started at), recommitted in a line whose oldest has no parent.
+- **new root (squashed)...** — only when erasing: a new branch, named the
+  same way, whose history starts over: one parentless commit holding
+  `HEAD`'s tree and authorship, with a message it asks for (`HEAD`'s if
+  left blank); or
+- **new root (keep commits)...** — only when erasing: a new branch, named the
+  same way, holding only the project's own commits (`HEAD`'s first-parent
+  history back to the revision it started at), recommitted in a line whose
+  oldest has no parent.
   Each keeps its tree, authorship, dates and message; a merge keeps what it
   merged, but not the side history. Not offered to a project that started
   with no commits, which is a root already; or
@@ -168,26 +178,20 @@ and the first row is the default:
   leased to the tip fetched when the menu was built, so it fails rather than
   drop anything pushed since.
 
-Then it confirms before pushing: yes by default, but no for a force-push,
-whose prompt says how many of the branch's commits it would discard. A repository with no branches
-yet offers its (unborn) default branch, so the first sync gives its `HEAD`
-something to point at. It refuses a dirty tree, and a refusal — or a failed
-push, such as a branch that moved in the meantime — returns to the menu with
-nothing erased. On success it stops the session and erases the project. A
-project with nothing the repository lacks just offers to erase. What it
-pushes is `HEAD` as it was when the menu was built: commits a running
-session makes during the prompts are left for the next sync or push, and
-the erase finds them and asks first.
+The new roots are for erasing only: their commits are not the checkout's, so
+a kept project would carry on from history its new branch does not share,
+and the next sync could not fast-forward it.
 
-**push** is sync without the stop and erase: the same choice, pushed the
-same way, after which the project — and its session, if running — carries
-on; its confirm says nothing about erasing, and a project with nothing the
-repository lacks just says so. It pushes committed work without needing a
-clean tree, since nothing is erased: uncommitted changes stay in the
-checkout, unpushed. After a new root, the checkout's `HEAD` moves onto the
-re-rooted commits, which hold its tree, so no file changes under the
-session and the next push can fast-forward that branch; if the session has
-committed since the menu was built, `HEAD` stays where it is instead.
+Then it confirms before pushing: yes by default, but no for a force-push,
+whose prompt says how many of the branch's commits it would discard. A
+repository with no branches yet offers its (unborn) default branch, so the
+first sync gives its `HEAD` something to point at. A refusal — or a failed
+push, such as a branch that moved in the meantime — returns to the menu with
+nothing erased. A project with nothing the repository lacks just offers to
+erase (no by default; not at all with uncommitted changes). What it pushes
+is `HEAD` as it was when the menu was built: commits a running session
+makes during the prompts are left for the next sync, and an erase finds
+them and asks first.
 
 ## Layout
 
