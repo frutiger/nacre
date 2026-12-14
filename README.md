@@ -131,12 +131,15 @@ project's current state are shown, and the first — **watch** when running,
   the defaults show everything the project has done. Backing out of the new
   end returns to the old, and viewing returns to the old to pick again. Untracked files go into a throwaway copy of the index, so this is
   safe while the session runs.
+- **commits** — page the project's git log: `HEAD`'s history back to the
+  revision the project started at, which is the last entry. Uncommitted
+  changes are **diff**'s.
 - **edit hosts** — edit `.hosts` in `$EDITOR`; the draft is validated before it
   replaces the policy, so an invalid file never lands. An invalid draft offers
   to **e**dit again *(default)* or **a**bandon.
-- **show hosts** / **show log** — print the project's policy followed by the
-  user-wide one (plus any undecided `? host` lines), or the session + proxy
-  log.
+- **show hosts** — print the project's policy followed by the user-wide one
+  (plus any undecided `? host` lines).
+- **session log** — print the session + proxy log.
 
 ## Sync
 

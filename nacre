@@ -71,8 +71,8 @@ nacre <repo>   skip the picker and open one repository
 
 Everything is menu-driven: pick a repository, then a project (or "new"),
 then, for a new project, a branch and a revision on it to start from; for
-an existing one, an action (watch, resume, stop, sync, diff, erase, edit
-hosts, show hosts, log).
+an existing one, an action (watch, resume, stop, sync, diff, commits,
+erase, edit hosts, show hosts, session log).
 """
 
 # what there is to type, for the no-terminal case. Both names are this file:
@@ -1274,6 +1274,21 @@ def cmd_diff(p: Project) -> None:
                              "diff", rows[i][0]], env)
 
 
+def cmd_commits(p: Project) -> None:
+    """Page the project's git log: HEAD's history back to the revision the
+    project started at, which is the last entry, so the log ends where the
+    project began."""
+    wt = p.worktree
+    if git(wt, "rev-parse", "-q", "--verify", "HEAD").returncode != 0:
+        print(f"{p.name} has no commits yet")
+        return
+    start = start_of(p)
+    # excluding the start's parents rather than the start keeps the start
+    # itself; a root start has none, so this is the whole history
+    run_interactive(["git", "-C", str(wt), "log", "HEAD",
+                     *(["--not", f"{start}^@"] if start else [])])
+
+
 def cmd_login() -> None:
     """Re-run an agent type's login flow, outside any sandbox. Credentials
     are shared by every project of that type: running sessions pick the new
@@ -1304,7 +1319,7 @@ def cmd_hosts(p: Project) -> None:
                 print(f"? {f.name}")
 
 
-def cmd_log(p: Project) -> None:
+def cmd_session_log(p: Project) -> None:
     if not p.log.exists():
         print(f"{p.name} has no log yet")
         return
@@ -1664,9 +1679,10 @@ def project_menu(p: Project, watch: bool = False) -> None:
         # refusals leave it untouched
         actions.append(("sync", lambda: cmd_sync(p)))
         actions.append(("diff", lambda: cmd_diff(p)))
+        actions.append(("commits", lambda: cmd_commits(p)))
         actions.append(("edit hosts", lambda: edit_hosts(p.hosts)))
         actions.append(("show hosts", lambda: cmd_hosts(p)))
-        actions.append(("show log", lambda: cmd_log(p)))
+        actions.append(("session log", lambda: cmd_session_log(p)))
         # watch or resume, whichever the state offers: both come first
         i = choose(f"{p.name}  ({'running' if running else 'stopped'}):",
                    [label for label, _ in actions], 0)
